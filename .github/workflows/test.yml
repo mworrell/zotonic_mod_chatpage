@@ -1,0 +1,56 @@
+name: Test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: EUnit and xref on OTP 29
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: erlang:29
+    defaults:
+      run:
+        working-directory: zotonic
+    steps:
+      - name: Check out Zotonic
+        uses: actions/checkout@v7
+        with:
+          repository: zotonic/zotonic
+          ref: master
+          path: zotonic
+          persist-credentials: false
+
+      - name: Check out Chatpage
+        uses: actions/checkout@v7
+        with:
+          path: zotonic/apps_user/zotonic_mod_chatpage
+          persist-credentials: false
+
+      - name: Compile Zotonic with Chatpage
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libseccomp-dev
+          make
+
+      - name: Run Chatpage tests
+        run: |
+          export ERL_LIBS="$PWD/_build/default/lib"
+          export TEST_DIR=$(mktemp -d)
+          erlc +debug_info -Werror -o "$TEST_DIR" apps_user/zotonic_mod_chatpage/test/*_tests.erl
+          erl -noshell -pa "$TEST_DIR" -eval '
+              case eunit:test({dir, os:getenv("TEST_DIR")}, [verbose]) of
+                  ok -> halt(0);
+                  error -> halt(1)
+              end.'
+
+      - name: Check cross-references
+        run: make xref
