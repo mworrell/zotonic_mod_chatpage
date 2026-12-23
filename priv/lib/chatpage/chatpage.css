@@ -25,6 +25,21 @@
     overflow-y: scroll;
 }
 
+.chatpage-form .input-group {
+  display: flex;
+  align-items: stretch;
+}
+
+.chatpage-form .input-group textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+.chatpage-form .input-group-btn {
+  display: flex;
+  width: auto;
+}
+
 .chat-message {
   padding: 60px 20px 115px;
   background: #f9f9f9;

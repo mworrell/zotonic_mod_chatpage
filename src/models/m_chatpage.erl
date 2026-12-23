@@ -40,48 +40,34 @@
 
 -define(PAGELEN, 50).
 
-m_get([ <<"list">>, RscId, Sub | Rest ], _Msg, Context) ->
+m_get([Action, RscId, Sub | Rest], _Msg, Context)
+        when Action =:= <<"list">>; Action =:= <<"recent">>; Action =:= <<"archive">> ->
+    with_channel(RscId, Sub, Context, fun(Id, Channel) ->
+        read_channel(Action, Id, Channel, Rest, Context)
+    end).
+
+read_channel(<<"list">>, Id, Sub, Rest, Context) ->
+    result(list(Id, Sub, undefined, ?PAGELEN, Context), Rest);
+read_channel(<<"recent">>, Id, Sub, Rest, Context) ->
+    result(recent(Id, Sub, Context), Rest);
+read_channel(<<"archive">>, Id, Sub, [], Context) ->
+    result(handle_archive(Id, Sub, undefined, Context), []);
+read_channel(<<"archive">>, Id, Sub, [FromId | Rest], Context) ->
+    result(handle_archive(Id, Sub, FromId, Context), Rest).
+
+result({ok, Value}, Rest) -> {ok, {Value, Rest}};
+result({error, _} = Error, _) -> Error.
+
+with_channel(RscId, Sub, Context, Fun) ->
     case m_rsc:rid(RscId, Context) of
         undefined ->
             {error, enoent};
         Id ->
-            case is_visible(Id, Context) of
-                true ->
-                    case list(Id, undefined, z_convert:to_binary(Sub), ?PAGELEN, Context) of
-                        {ok, List} ->
-                            {ok, {List, Rest}};
-                        {error, _} = Error ->
-                            Error
-                    end;
-                false ->
-                    {error, eacces}
+            Channel = z_convert:to_binary(Sub),
+            case mod_chatpage:can_access(Id, Channel, Context) of
+                true -> Fun(Id, Channel);
+                false -> {error, eacces}
             end
-    end;
-m_get([ <<"recent">>, RscId, Sub | Rest ], _Msg, Context) ->
-    case is_visible(RscId, Context) of
-        true ->
-            case recent(RscId, z_convert:to_binary(Sub), Context) of
-                {ok, Recent} ->
-                    {ok, {Recent, Rest}};
-                {error, _} = Error ->
-                    Error
-            end;
-        false ->
-            {error, eacces}
-    end;
-m_get([ <<"archive">>, RscId, Sub ], _Msg, Context) ->
-    case handle_archive(m_rsc:rid(RscId, Context), Sub, undefined, Context) of
-        {ok, Result} ->
-            {ok, {Result, []}};
-        {error, _} = Error ->
-            Error
-    end;
-m_get([ <<"archive">>, RscId, Sub, FromId | Rest ], _Msg, Context) ->
-    case handle_archive(m_rsc:rid(RscId, Context), Sub, FromId, Context) of
-        {ok, Result} ->
-            {ok, {Result, Rest}};
-        {error, _} = Error ->
-            Error
     end.
 
 m_post([ <<"message">>, RscId, Sub ], #{
@@ -90,20 +76,12 @@ m_post([ <<"message">>, RscId, Sub ], #{
                 <<"uniqueid">> := UniqueId
             }
         }, Context) when is_binary(PayloadMessage) ->
-    case m_rsc:rid(RscId, Context) of
-        undefined ->
-            {error, enoent};
-        Id ->
-            case is_visible(Id, Context) of
-                true ->
-                    UserId = z_acl:user(Context),
-                    Message = prepare_message(Id, Sub, PayloadMessage, Context),
-                    {ok, MsgId} = insert(Id, Sub, UserId, Message, UniqueId, Context),
-                    post_message(Id, Sub, MsgId, Context);
-                false ->
-                    {error, eacces}
-            end
-    end;
+    with_channel(RscId, Sub, Context, fun(Id, Channel) ->
+        UserId = z_acl:user(Context),
+        Message = prepare_message(Id, Channel, PayloadMessage, Context),
+        {ok, MsgId} = insert(Id, Channel, UserId, Message, UniqueId, Context),
+        post_message(Id, Channel, MsgId, Context)
+    end);
 m_post(Topic, #{ payload := Payload }, _Context) ->
     ?LOG_WARNING(#{
         in => zotonic_mod_chatpage,
@@ -174,11 +152,13 @@ render_post(Post, Context) ->
     iolist_to_binary(Html).
 
 -spec is_visible(RscId, Context) -> boolean() when
-    RscId :: m_rsc:resource_id(),
+    RscId :: m_rsc:resource(),
     Context :: z:context().
 is_visible(RscId, Context) ->
-    z_acl:rsc_visible(RscId, Context)
-    andalso z_acl:is_allowed(use, mod_chatpage, Context).
+    Id = m_rsc:rid(RscId, Context),
+    is_integer(Id)
+    andalso z_acl:is_allowed(use, mod_chatpage, Context)
+    andalso z_acl:rsc_visible(Id, Context).
 
 -spec get(MsgId, Context) -> {ok, map()} | {error, enoent} when
     MsgId :: integer(),
@@ -212,7 +192,7 @@ recent(RscId, Sub, Context) ->
 -spec list(RscId, Sub, FromId, PageLen, Context) -> {ok, list(map())} | {error, enoent} when
     RscId :: m_rsc:resource_id(),
     Sub :: binary(),
-    FromId :: integer(),
+    FromId :: integer() | binary() | undefined,
     PageLen :: pos_integer(),
     Context :: z:context().
 list(RscId, Sub, undefined, PageLen, Context) ->
@@ -227,7 +207,7 @@ list(RscId, Sub, undefined, PageLen, Context) ->
             [RscId, Sub, PageLen],
             Context);
 list(RscId, Sub, FromId, PageLen, Context) ->
-    z_db:assoc("
+    z_db:qmap("
             select *
             from chatpage_message
             where rsc_id = $1
@@ -254,7 +234,7 @@ insert(RscId, Sub, UserId, Message, Context) ->
     Sub :: binary(),
     UserId :: m_rsc:resource_id() | undefined,
     Message :: binary(),
-    Unique :: binary(),
+    Unique :: binary() | undefined,
     Context :: z:context().
 insert(RscId, Sub, UserId, Message, Unique, Context) ->
     Props = #{

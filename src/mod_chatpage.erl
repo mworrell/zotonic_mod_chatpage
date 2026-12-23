@@ -30,6 +30,7 @@
 
 -export([
     observe_acl_is_allowed/2,
+    can_access/3,
     manage_schema/2
     ]).
 
@@ -42,13 +43,13 @@ observe_acl_is_allowed(
             action=subscribe,
             object=#acl_mqtt{topic=[<<"chatpage">> | SubTopic ]}},
         Context) ->
-    z_acl:is_allowed(use, mod_chatpage, Context) andalso can_subscribe(SubTopic, Context);
+    can_subscribe(SubTopic, Context);
 observe_acl_is_allowed(
         #acl_is_allowed{
             action=publish,
             object=#acl_mqtt{topic=[<<"chatpage">> | SubTopic ]}},
         Context) ->
-    z_acl:is_allowed(use, mod_chatpage, Context) andalso can_publish(SubTopic, Context);
+    can_publish(SubTopic, Context);
 observe_acl_is_allowed(_, _Context) ->
     undefined.
 
@@ -63,17 +64,19 @@ can_publish([RscId, Sub, <<"presence">>], Context) -> can_access(RscId, Sub, Con
 can_publish([RscId, Sub, <<"archive">> | _], Context) -> can_access(RscId, Sub, Context);
 can_publish(_, _Context) -> false.
 
-can_access(RscId, <<"default">>, Context) -> z_acl:rsc_visible(RscId, Context);
-can_access(RscId, <<"editors">>, Context) -> z_acl:rsc_editable(RscId, Context);
-can_access(RscId, <<"mod_", _/binary>> = Module, Context) ->
-    try
-        ModuleAtom = erlang:list_to_existing_atom(binary_to_list(Module)), 
-        z_acl:rsc_visible(RscId, Context)
-        andalso z_acl:is_allowed(use, ModuleAtom, Context)
+%% Live messages, archives and model posts share the same room and channel ACL.
+can_access(RscId, Sub, Context) ->
+    m_chatpage:is_visible(RscId, Context) andalso can_use_channel(RscId, Sub, Context).
+
+can_use_channel(_, <<"default">>, _) -> true;
+can_use_channel(RscId, <<"editors">>, Context) -> z_acl:rsc_editable(RscId, Context);
+can_use_channel(_, <<"mod_", _/binary>> = Module, Context) ->
+    try binary_to_existing_atom(Module, utf8) of
+        ModuleAtom -> z_acl:is_allowed(use, ModuleAtom, Context)
     catch
-        _:_ -> false
+        error:badarg -> false
     end;
-can_access(_RscId, _Sub, _Context) -> undefined.
+can_use_channel(_, _, _) -> false.
 
 
 % Pages subscribe to ~site/chatpage/1234 for new messages

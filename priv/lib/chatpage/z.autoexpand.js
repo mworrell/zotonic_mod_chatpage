@@ -1,28 +1,28 @@
-
-/* Automatically expand textarea when typing */
+/* Fit the textarea to its content, including paste and deletion. */
 $.widget("ui.autoexpand", {
     _init: function() {
-        const self = this;
         const $input = $(this.element);
-
-        self.options.minheight = $input.parent().height();
+        const input = $input[0];
+        const { minheight, maxheight } = { ...$.ui.autoexpand.defaults, ...this.options };
 
         function setHeight() {
-            let wantedHeight = $input.get(0).scrollHeight +
-                                parseFloat($input.css("borderTopWidth")) +
-                                parseFloat($input.css("borderBottomWidth"));
-            wantedHeight = Math.min(wantedHeight, self.options.maxheight);
-            wantedHeight = Math.max(wantedHeight, self.options.minheight);
-            while ($input.outerHeight() < wantedHeight) {
-                $input.height($input.height()+1);
-            }
+            // Measure from the rows attribute each time. Reusing the previous
+            // height compounds fractional pixel rounding in Safari.
+            input.style.height = "auto";
+            input.style.overflowY = "hidden";
+            const style = getComputedStyle(input);
+            const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+            const natural = input.scrollHeight + border;
+            const height = Math.max(minheight, Math.min(natural, maxheight));
+            const inset = style.boxSizing === "border-box"
+                ? 0
+                : border + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+            input.style.height = (height - inset) + "px";
+            input.style.overflowY = natural > height ? "auto" : "hidden";
         }
 
+        $input.off("input.autoexpand").on("input.autoexpand", setHeight);
         setHeight();
-
-        $input.on('keyup', function(e) {
-            setHeight();
-        });
     }
 });
 

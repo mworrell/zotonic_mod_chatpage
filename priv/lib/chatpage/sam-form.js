@@ -26,8 +26,7 @@
     // Model
     //
     let model = {
-        page_id: undefined,
-        height: undefined
+        page_id: undefined
     };
 
     function unique_id() {
@@ -65,7 +64,7 @@
 
                 $("#"+DOM_ELEMENT_ID+" form textarea")
                     .val("")
-                    .height(model.height);
+                    .trigger("input");
             }
         }
 
@@ -100,8 +99,6 @@
                 $(this).closest('form').submit();
             }
         });
-        model.height = $textarea.height();
-
 
         var stateRepresentation = document.getElementById(DOM_ELEMENT_ID);
         if (stateRepresentation.dataset.pageId) {
